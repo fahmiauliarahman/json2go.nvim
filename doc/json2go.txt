@@ -1,0 +1,102 @@
+*json2go.txt*  Convert JSON to Go structs in Neovim
+
+==============================================================================
+CONTENTS                                                    *json2go-contents*
+
+    1. Introduction ............................ |json2go-introduction|
+    2. Installation ............................ |json2go-installation|
+    3. Commands ................................ |json2go-commands|
+    4. Configuration ........................... |json2go-configuration|
+    5. API ..................................... |json2go-api|
+
+==============================================================================
+1. INTRODUCTION                                         *json2go-introduction*
+
+json2go.nvim is a Neovim plugin that converts JSON to Go struct definitions.
+It reads JSON from your clipboard or visual selection and generates properly
+formatted Go structs with json tags.
+
+Features:
+- Read JSON from clipboard
+- Read JSON from visual selection
+- Auto-paste generated struct at cursor position
+- Prompt for top-level struct name
+- Nested struct generation from JSON keys (PascalCase)
+- Common acronyms handling (ID, URL, API, etc.)
+
+==============================================================================
+2. INSTALLATION                                         *json2go-installation*
+
+Using lazy.nvim:
+>lua
+    {
+      "fahmiauliarahman/json2go.nvim",
+      ft = "go",
+      config = function()
+        require("json2go").setup()
+      end,
+      keys = {
+        { "<leader>jg", "<cmd>Json2Go<cr>", desc = "JSON to Go struct (clipboard)" },
+        { "<leader>js", "<cmd>Json2GoSelection<cr>", mode = "v", desc = "JSON to Go struct (selection)" },
+      },
+    }
+<
+
+Using packer.nvim:
+>lua
+    use {
+      "fahmiauliarahman/json2go.nvim",
+      config = function()
+        require("json2go").setup()
+      end,
+    }
+<
+
+==============================================================================
+3. COMMANDS                                                 *json2go-commands*
+
+                                                                    *:Json2Go*
+:Json2Go [struct_name]
+    Convert JSON from clipboard to Go struct and insert at cursor.
+    If struct_name is provided, uses it as the top-level struct name.
+    Otherwise, prompts for input.
+
+                                                           *:Json2GoSelection*
+:Json2GoSelection [struct_name]
+    Convert selected JSON text to Go struct and insert at cursor.
+    If struct_name is provided, uses it as the top-level struct name.
+    Otherwise, prompts for input.
+
+==============================================================================
+4. CONFIGURATION                                       *json2go-configuration*
+
+Call the setup function with your options:
+>lua
+    require("json2go").setup({
+      default_struct_name = "Response",  -- Default struct name for prompt
+      use_clipboard = true,              -- Read from clipboard by default
+      auto_format = true,                -- Auto-format generated code
+      notify_on_success = true,          -- Show notification on success
+      auto_paste = true,                 -- Auto paste at cursor position
+      show_preview = false,              -- Show preview (only if auto_paste=false)
+    })
+<
+
+==============================================================================
+5. API                                                           *json2go-api*
+
+json2go.convert_from_clipboard({struct_name})            *json2go.convert_from_clipboard()*
+    Convert JSON from clipboard to Go struct and insert at cursor.
+    Parameters:
+      {struct_name} (optional) Top-level struct name
+
+json2go.convert_from_selection({struct_name})            *json2go.convert_from_selection()*
+    Convert visually selected JSON to Go struct and insert at cursor.
+    Parameters:
+      {struct_name} (optional) Top-level struct name
+
+json2go.get_clipboard()                                  *json2go.get_clipboard()*
+    Get content from system clipboard.
+
+==============================================================================
+vim:tw=78:ts=8:ft=help:norl:
