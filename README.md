@@ -125,8 +125,6 @@ type RefundAmount struct {
 ```lua
 require("json2go").setup({
   default_struct_name = "Response",  -- Default struct name shown in prompt
-  use_clipboard = true,              -- Read from clipboard by default
-  auto_format = true,                -- Auto-format generated code
   notify_on_success = true,          -- Show notification when done
   auto_paste = true,                 -- Auto paste at cursor (set false to copy to clipboard only)
   show_preview = false,              -- Show floating preview window (only when auto_paste = false)

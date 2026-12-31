@@ -129,14 +129,4 @@ function M.infer_go_type(value)
   return "any"
 end
 
-function M.trim(str)
-  return str:match("^%s*(.-)%s*$")
-end
-
-function M.indent(str, level, indent_str)
-  indent_str = indent_str or "\t"
-  local prefix = string.rep(indent_str, level)
-  return prefix .. str
-end
-
 return M

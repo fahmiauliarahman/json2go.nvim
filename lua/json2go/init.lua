@@ -4,8 +4,6 @@ local M = {}
 
 M.config = {
   default_struct_name = "T",
-  use_clipboard = true,
-  auto_format = true,
   notify_on_success = true,
   auto_paste = true,
   show_preview = false,

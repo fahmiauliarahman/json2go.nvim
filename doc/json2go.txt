@@ -77,8 +77,6 @@ Call the setup function with your options:
 >lua
     require("json2go").setup({
       default_struct_name = "Response",  -- Default struct name for prompt
-      use_clipboard = true,              -- Read from clipboard by default
-      auto_format = true,                -- Auto-format generated code
       notify_on_success = true,          -- Show notification on success
       auto_paste = true,                 -- Auto paste at cursor position
       show_preview = false,              -- Show preview (only if auto_paste=false)
