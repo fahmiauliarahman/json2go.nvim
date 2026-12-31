@@ -7,6 +7,12 @@ local number_types = { int64 = true, float64 = true }
 
 local merge
 
+-- A missing version, or one that is not 1.x, means the latest Go.
+local function go_minor(version)
+  local major, minor = (version or ""):match("^(%d+)%.(%d+)")
+  return major == "1" and tonumber(minor) or math.huge
+end
+
 local function merge_fields(a, b)
   local fields = {}
   for key, field in pairs(a) do
@@ -54,21 +60,25 @@ function merge(a, b)
   return merged
 end
 
-local function shape_of(value)
+local function shape_of(value, has_uuid)
   if value == vim.NIL then
     return { kind = "null" }
   end
 
   local kind = utils.infer_go_type(value)
+  if kind == "uuid.UUID" and not has_uuid then
+    kind = "string"
+  end
+
   local shape = { kind = kind }
   if kind == "object" then
     shape.fields = {}
     for key, field_value in pairs(value) do
-      shape.fields[key] = { shape = shape_of(field_value) }
+      shape.fields[key] = { shape = shape_of(field_value, has_uuid) }
     end
   elseif kind == "array" then
     for _, item in ipairs(value) do
-      shape.elem = merge(shape.elem, shape_of(item))
+      shape.elem = merge(shape.elem, shape_of(item, has_uuid))
     end
   end
   return shape
@@ -160,7 +170,7 @@ local function declare_struct(shape, name, parent, out)
     table.insert(struct_def.fields, {
       name = field_name,
       type = render(field.shape, base_name, candidate, out),
-      json_tag = string.format('`json:"%s%s"`', key, field.optional and ",omitzero" or ""),
+      json_tag = string.format('`json:"%s%s"`', key, field.optional and out.omit_option or ""),
     })
   end
 
@@ -169,7 +179,7 @@ end
 
 function render(shape, name, parent, out)
   if not shape or shape.kind == "null" or shape.kind == "any" then
-    return "any"
+    return out.any_type
   end
   if shape.kind == "array" then
     return "[]" .. render(shape.elem, name, parent, out)
@@ -245,7 +255,8 @@ local function mark_floats(json)
 end
 
 -- Returns the Go source, an error message, and the packages that the source must import.
-function M.convert(json_string, top_level_name)
+-- go_version is a string such as "1.22". It defaults to the latest Go.
+function M.convert(json_string, top_level_name, go_version)
   local ok, decoded = pcall(vim.fn.json_decode, json_string)
   if not ok then
     return nil, "Invalid JSON: " .. tostring(decoded)
@@ -257,8 +268,15 @@ function M.convert(json_string, top_level_name)
 
   top_level_name = utils.to_exported_name(top_level_name or "Response")
 
-  local shape = shape_of(vim.fn.json_decode(mark_floats(json_string)))
-  local out = { structs = {}, signatures = {}, packages = {} }
+  local minor = go_minor(go_version)
+  local shape = shape_of(vim.fn.json_decode(mark_floats(json_string)), minor >= 27)
+  local out = {
+    structs = {},
+    signatures = {},
+    packages = {},
+    any_type = minor >= 18 and "any" or "interface{}",
+    omit_option = minor >= 24 and ",omitzero" or ",omitempty",
+  }
   local parts = {}
 
   if shape.kind == "array" and shape.elem and shape.elem.kind == "object" and not is_map(shape.elem) then

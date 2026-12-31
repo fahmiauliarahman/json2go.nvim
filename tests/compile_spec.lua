@@ -11,39 +11,55 @@ local input = [=[{
   "😀 mood": 1, "café": 2, "名前": { "id": 3 }, "a b:c.d$e": true
 }]=]
 
+-- The go line in go.mod limits the language features, so an old version rejects newer syntax.
+local targets = {
+  {
+    version = "1.27",
+    json_import = "encoding/json/v2",
+    decode = { "\tif err := json.Unmarshal(input, &v, json.RejectUnknownMembers(true)); err != nil {" },
+  },
+  {
+    version = "1.17",
+    json_import = "encoding/json",
+    decode = { "\tif err := json.Unmarshal(input, &v); err != nil {" },
+  },
+}
+
 describe("generated Go code", function()
-  it("is gofmt-clean and decodes its input with Go 1.27", function()
-    local types, err, imports = converter.convert(input, "Root")
-    assert.is_nil(err)
+  for _, target in ipairs(targets) do
+    it("is gofmt-clean and decodes its input with Go " .. target.version, function()
+      local types, err, imports = converter.convert(input, "Root", target.version)
+      assert.is_nil(err)
 
-    local lines = { "package main", "", "import (", '\t"encoding/json/v2"', '\t"os"' }
-    for _, pkg in ipairs(imports) do
-      table.insert(lines, string.format('\t"%s"', pkg))
-    end
-    vim.list_extend(lines, { ")", "" })
-    vim.list_extend(lines, vim.split(types, "\n"))
-    vim.list_extend(lines, {
-      "",
-      "func main() {",
-      '\tinput, err := os.ReadFile("input.json")',
-      "\tif err != nil {",
-      "\t\tpanic(err)",
-      "\t}",
-      "\tvar v Root",
-      "\tif err := json.Unmarshal(input, &v, json.RejectUnknownMembers(true)); err != nil {",
-      "\t\tpanic(err)",
-      "\t}",
-      "}",
-    })
+      local lines = { "package main", "", "import (", '\t"' .. target.json_import .. '"', '\t"os"' }
+      for _, pkg in ipairs(imports) do
+        table.insert(lines, string.format('\t"%s"', pkg))
+      end
+      vim.list_extend(lines, { ")", "" })
+      vim.list_extend(lines, vim.split(types, "\n"))
+      vim.list_extend(lines, {
+        "",
+        "func main() {",
+        '\tinput, err := os.ReadFile("input.json")',
+        "\tif err != nil {",
+        "\t\tpanic(err)",
+        "\t}",
+        "\tvar v Root",
+        target.decode[1],
+        "\t\tpanic(err)",
+        "\t}",
+        "}",
+      })
 
-    local dir = vim.fn.tempname()
-    vim.fn.mkdir(dir, "p")
-    vim.fn.writefile({ "module check", "", "go 1.27" }, dir .. "/go.mod")
-    vim.fn.writefile(lines, dir .. "/main.go")
-    vim.fn.writefile(vim.split(input, "\n"), dir .. "/input.json")
+      local dir = vim.fn.tempname()
+      vim.fn.mkdir(dir, "p")
+      vim.fn.writefile({ "module check", "", "go " .. target.version }, dir .. "/go.mod")
+      vim.fn.writefile(lines, dir .. "/main.go")
+      vim.fn.writefile(vim.split(input, "\n"), dir .. "/input.json")
 
-    assert.are.equal("", vim.fn.system({ "gofmt", "-l", dir .. "/main.go" }))
-    local out = vim.fn.system({ "go", "-C", dir, "run", "." })
-    assert.are.equal(0, vim.v.shell_error, out)
-  end)
+      assert.are.equal("", vim.fn.system({ "gofmt", "-l", dir .. "/main.go" }))
+      local out = vim.fn.system({ "go", "-C", dir, "run", "." })
+      assert.are.equal(0, vim.v.shell_error, out)
+    end)
+  end
 end)

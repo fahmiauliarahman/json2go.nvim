@@ -127,8 +127,26 @@ local function add_imports(packages)
   vim.api.nvim_buf_set_lines(0, package_row, package_row, false, lines)
 end
 
+-- The Go version of the module that holds the current file. nil means the latest.
+local function module_go_version()
+  local path = vim.api.nvim_buf_get_name(0)
+  local dir = path ~= "" and vim.fs.dirname(path) or vim.fn.getcwd()
+  local go_mod = vim.fs.find("go.mod", { upward = true, path = dir, type = "file" })[1]
+  if not go_mod then
+    return nil
+  end
+  for _, line in ipairs(vim.fn.readfile(go_mod)) do
+    local version = line:match("^go%s+(%d+%.%d+)")
+    if version then
+      return version
+    end
+  end
+  -- Go reads a go.mod with no go line as 1.16.
+  return "1.16"
+end
+
 function M._do_convert(json_string, struct_name)
-  local result, err, packages = converter.convert(json_string, struct_name)
+  local result, err, packages = converter.convert(json_string, struct_name, module_go_version())
 
   if err then
     vim.notify("Error: " .. err, vim.log.levels.ERROR)

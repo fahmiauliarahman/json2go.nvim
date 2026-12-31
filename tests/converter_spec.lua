@@ -332,4 +332,43 @@ describe("json2go.converter", function()
       assert.is_not_nil(result:find("\tCaf\195\169X ", 1, true))
     end)
   end)
+
+  describe("go version", function()
+    local json = '{"u": [{"id": "f81d4fae-7dec-11d0-a765-00a0c91e6bf6", "n": null}, {}]}'
+
+    local function types(version)
+      local result, err, packages = converter.convert(json, "Root", version)
+      assert.is_nil(err)
+      return result, packages
+    end
+
+    local function has_field(result, name, go_type, tag)
+      local pattern = "\t" .. name .. " +" .. vim.pesc(go_type) .. ' +`json:"' .. tag .. '"`'
+      assert.is_not_nil(result:find(pattern), result)
+    end
+
+    it("uses the latest features when the version is not known or is new", function()
+      for _, version in ipairs({ false, "1.27", "1.27.5", "1.30" }) do
+        local result, packages = types(version or nil)
+        has_field(result, "ID", "uuid.UUID", "id,omitzero")
+        has_field(result, "N", "any", "n,omitzero")
+        assert.are.same({ "uuid" }, packages)
+      end
+    end)
+
+    it("uses string for a UUID before 1.27", function()
+      local result, packages = types("1.24")
+      has_field(result, "ID", "string", "id,omitzero")
+      assert.are.same({}, packages)
+    end)
+
+    it("uses omitempty before 1.24", function()
+      has_field(types("1.23"), "ID", "string", "id,omitempty")
+    end)
+
+    it("uses interface{} before 1.18", function()
+      has_field(types("1.17"), "N", "interface{}", "n,omitempty")
+      assert.are.equal("type Root []interface{}", converter.convert("[]", "Root", "1.17"))
+    end)
+  end)
 end)
