@@ -6,16 +6,17 @@ A Neovim plugin for Go developers to convert JSON to Go struct definitions. Read
 
 - **Clipboard Integration**: Read JSON directly from your system clipboard
 - **Visual Selection**: Convert selected JSON text in your buffer
-- **Auto Paste**: Automatically inserts generated struct at cursor position
+- **Auto Paste**: Automatically inserts the generated struct below the cursor line
 - **Smart Naming**: Automatically converts JSON keys to PascalCase Go field names
 - **Nested Structs**: Generates separate struct definitions for nested objects
 - **Array Merging**: Uses all objects in an array, and marks missing keys with `omitzero`
-- **Imports**: Adds `time` and `uuid` imports to a Go file when they are missing
+- **Imports**: Adds missing `time` and `uuid` imports when it inserts a struct into a file with a `package` line
 - **Acronym Handling**: Properly handles common acronyms (ID, URL, API, HTTP, JSON, etc.)
 
 ## Requirements
 
-The generated types target Go 1.27 (`uuid.UUID` is in the standard library from 1.27, `omitzero` works from 1.24).
+- Neovim 0.10 or later
+- Generated types target Go 1.27. `uuid.UUID` is in the standard library from Go 1.27, and `omitzero` works from Go 1.24
 
 ## Installation
 
@@ -120,11 +121,31 @@ type RefundAmount struct {
 }
 ```
 
+### Arrays of objects
+
+All objects in an array are merged into one type.
+
+```json
+{"users": [{"id": 1, "email": null}, {"id": 2, "email": "a@b.co", "admin": true}]}
+```
+
+```go
+type Response struct {
+	Users []Users `json:"users"`
+}
+
+type Users struct {
+	Admin bool    `json:"admin,omitzero"`
+	Email *string `json:"email"`
+	ID    int64   `json:"id"`
+}
+```
+
 ## Configuration
 
 ```lua
 require("json2go").setup({
-  default_struct_name = "Response",  -- Default struct name shown in prompt
+  default_struct_name = "T",         -- Default struct name shown in prompt
   notify_on_success = true,          -- Show notification when done
   auto_paste = true,                 -- Auto paste at cursor (set false to copy to clipboard only)
   show_preview = false,              -- Show floating preview window (only when auto_paste = false)
@@ -148,6 +169,7 @@ Use `:` and not `<cmd>` for the selection mapping. With `<cmd>`, Neovim has not 
 |---------|-------------|
 | `:Json2Go [name]` | Convert JSON from clipboard and insert at cursor. Optional struct name. |
 | `:Json2GoSelection [name]` | Convert selected JSON and insert at cursor. Optional struct name. |
+| `:Json2GoPaste` | Insert the content of the system clipboard (`+` register) below the cursor line. Use it after a conversion with `auto_paste = false`. |
 
 ## How It Works
 
@@ -164,20 +186,35 @@ Use `:` and not `<cmd>` for the selection mapping. With `<cmd>`, Neovim has not 
 |-----------|---------|
 | `string` | `string` |
 | `number` (integer) | `int64` |
-| `number` (float) | `float64` |
+| `number` with a decimal point or exponent | `float64` |
 | `boolean` | `bool` |
 | `null` | `any` |
 | `null` mixed with a value in an array | pointer, for example `*string` |
 | mixed types in an array | `any` |
+| empty array | `[]any` |
 | `object` | Named struct |
 | `array` | Slice of the type that fits all items |
 | RFC 3339 date-time string | `time.Time` |
 | UUID string | `uuid.UUID` |
 
-## License
+## Limitations
 
-MIT
+- A key that contains a comma, a double quote or a backtick, or a key that is only `-`, gives a wrong `json` tag. Fix the tag by hand.
+- Types come from the sample only. Check the output before you use it.
+
+## Development
+
+Tests need Neovim, Go 1.27 and [plenary.nvim](https://github.com/nvim-lua/plenary.nvim). `make test` clones plenary.nvim to `/tmp/plenary.nvim` if it is missing.
+
+```sh
+make test
+make lint
+```
 
 ## Contributing
 
 Contributions are welcome! Please feel free to submit a Pull Request.
+
+## License
+
+MIT

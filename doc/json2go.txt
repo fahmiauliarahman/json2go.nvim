@@ -19,7 +19,8 @@ formatted Go structs with json tags.
 Features:
 - Read JSON from clipboard
 - Read JSON from visual selection
-- Auto-paste generated struct at cursor position
+- Auto-paste generated struct below the cursor line
+- Requires Neovim 0.10 or later
 - Prompt for top-level struct name
 - Nested struct generation from JSON keys (PascalCase)
 - Common acronyms handling (ID, URL, API, etc.)
@@ -70,13 +71,18 @@ Using packer.nvim:
     If struct_name is provided, uses it as the top-level struct name.
     Otherwise, prompts for input.
 
+                                                               *:Json2GoPaste*
+:Json2GoPaste
+    Insert the content of the system clipboard (+ register) below the cursor
+    line. Use it after a conversion with auto_paste = false.
+
 ==============================================================================
 4. CONFIGURATION                                       *json2go-configuration*
 
 Call the setup function with your options:
 >lua
     require("json2go").setup({
-      default_struct_name = "Response",  -- Default struct name for prompt
+      default_struct_name = "T",         -- Default struct name for prompt
       notify_on_success = true,          -- Show notification on success
       auto_paste = true,                 -- Auto paste at cursor position
       show_preview = false,              -- Show preview (only if auto_paste=false)
