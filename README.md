@@ -10,6 +10,7 @@ A Neovim plugin for Go developers to convert JSON to Go struct definitions. Read
 - **Smart Naming**: Automatically converts JSON keys to PascalCase Go field names
 - **Nested Structs**: Generates separate struct definitions for nested objects
 - **Array Merging**: Uses all objects in an array, and marks missing keys with `omitzero`
+- **Difficult Keys**: Uses a map for an object with a key that a `json` tag cannot hold
 - **Imports**: Adds missing `time` and `uuid` imports when it inserts a struct into a file with a `package` line
 - **Acronym Handling**: Properly handles common acronyms (ID, URL, API, HTTP, JSON, etc.)
 
@@ -141,6 +142,20 @@ type Users struct {
 }
 ```
 
+### Keys that a `json` tag cannot hold
+
+Go does not accept these keys in a `json` tag: an empty key, a key that is only `-`, and a key with a comma, a quote, a backslash, a backtick or a control character such as a newline. An object with such a key becomes a map, so no key is lost. The value type fits all values of the object.
+
+```json
+{"labels": {"a,b": "x", "c": "y"}}
+```
+
+```go
+type Response struct {
+	Labels map[string]string `json:"labels"`
+}
+```
+
 ## Configuration
 
 ```lua
@@ -176,7 +191,7 @@ Use `:` and not `<cmd>` for the selection mapping. With `<cmd>`, Neovim has not 
 1. **JSON Parsing**: Uses Neovim's built-in `vim.fn.json_decode()`
 2. **Type Inference**: Automatically detects Go types from JSON values
 3. **Nested Processing**: Recursively processes nested objects into separate structs
-4. **Name Conversion**: Converts `camelCase` and `snake_case` to `PascalCase`
+4. **Name Conversion**: Converts `camelCase` and `snake_case` to `PascalCase`, and removes symbols and emoji from names
 5. **Acronym Handling**: Recognizes common acronyms (ID, URL, API, etc.) and capitalizes them
 6. **Type Names**: Objects with the same key and the same fields share one type. If the fields differ, the parent name is added (`BMeta`)
 
@@ -193,13 +208,15 @@ Use `:` and not `<cmd>` for the selection mapping. With `<cmd>`, Neovim has not 
 | mixed types in an array | `any` |
 | empty array | `[]any` |
 | `object` | Named struct |
+| `object` with a key that a `json` tag cannot hold | `map[string]T` |
 | `array` | Slice of the type that fits all items |
 | RFC 3339 date-time string | `time.Time` |
 | UUID string | `uuid.UUID` |
 
 ## Limitations
 
-- A key that contains a comma, a double quote or a backtick, or a key that is only `-`, gives a wrong `json` tag. Fix the tag by hand.
+- A map has no named fields. If one key of an object needs a map, all keys of that object are in the map.
+- Field names keep ASCII letters and digits, letters that have upper and lower case, and kana, CJK and Hangul characters. Other characters, for example Arabic or Thai letters, are not in the name. The `json` tag keeps the full key.
 - Types come from the sample only. Check the output before you use it.
 
 ## Development
@@ -217,4 +234,4 @@ Contributions are welcome! Please feel free to submit a Pull Request.
 
 ## License
 
-MIT
+[MIT](LICENSE)
