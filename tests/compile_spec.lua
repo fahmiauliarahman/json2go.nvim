@@ -6,7 +6,9 @@ local input = [=[{
   "data": { "data": { "id": 1 } },
   "a": { "meta": { "x": 1 } }, "b": { "meta": { "y": "s" } },
   "items": [ { "id": 1, "note": null }, { "id": 2, "note": "n", "seen": "2024-01-15T10:30:00+07:00" } ],
-  "grid": [ [ { "v": 1 } ], [] ]
+  "grid": [ [ { "v": 1 } ], [] ],
+  "odd": { "a,b": 1, "-": 2, "a`b": 3, "a\"b": 4, "a'b": 5, "a\\b": 6, "": 7, "a\nb": 8 },
+  "😀 mood": 1, "café": 2, "名前": { "id": 3 }, "a b:c.d$e": true
 }]=]
 
 describe("generated Go code", function()
@@ -14,7 +16,7 @@ describe("generated Go code", function()
     local types, err, imports = converter.convert(input, "Root")
     assert.is_nil(err)
 
-    local lines = { "package main", "", "import (", '\t"encoding/json/v2"' }
+    local lines = { "package main", "", "import (", '\t"encoding/json/v2"', '\t"os"' }
     for _, pkg in ipairs(imports) do
       table.insert(lines, string.format('\t"%s"', pkg))
     end
@@ -23,8 +25,12 @@ describe("generated Go code", function()
     vim.list_extend(lines, {
       "",
       "func main() {",
+      '\tinput, err := os.ReadFile("input.json")',
+      "\tif err != nil {",
+      "\t\tpanic(err)",
+      "\t}",
       "\tvar v Root",
-      "\tif err := json.Unmarshal([]byte(input), &v, json.RejectUnknownMembers(true)); err != nil {",
+      "\tif err := json.Unmarshal(input, &v, json.RejectUnknownMembers(true)); err != nil {",
       "\t\tpanic(err)",
       "\t}",
       "}",
@@ -34,7 +40,7 @@ describe("generated Go code", function()
     vim.fn.mkdir(dir, "p")
     vim.fn.writefile({ "module check", "", "go 1.27" }, dir .. "/go.mod")
     vim.fn.writefile(lines, dir .. "/main.go")
-    vim.fn.writefile(vim.split("package main\n\nconst input = `" .. input .. "`", "\n"), dir .. "/input.go")
+    vim.fn.writefile(vim.split(input, "\n"), dir .. "/input.json")
 
     assert.are.equal("", vim.fn.system({ "gofmt", "-l", dir .. "/main.go" }))
     local out = vim.fn.system({ "go", "-C", dir, "run", "." })

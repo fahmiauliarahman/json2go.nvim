@@ -15,17 +15,34 @@ for _, acr in ipairs(acronyms) do
   acronym_set[acr:lower()] = acr:upper()
 end
 
+-- Go accepts only letters and digits in names. Lua has no Unicode classes, so this takes
+-- characters that have a letter case, and the kana, CJK and Hangul ranges.
+local function is_letter(char)
+  if vim.fn.toupper(char) ~= vim.fn.tolower(char) then
+    return true
+  end
+  local code = vim.fn.char2nr(char)
+  return (code >= 0x3041 and code <= 0x3096)
+    or (code >= 0x30a1 and code <= 0x30fa)
+    or (code >= 0x30fc and code <= 0x30ff)
+    or (code >= 0x3400 and code <= 0x4dbf)
+    or (code >= 0x4e00 and code <= 0x9fff)
+    or (code >= 0xac00 and code <= 0xd7a3)
+end
+
 function M.split_words(str)
   local words = {}
   local current_word = ""
 
-  for i = 1, #str do
-    local char = str:sub(i, i)
+  -- Each match is one UTF-8 character.
+  for char in str:gmatch("[%z\1-\127\194-\244][\128-\191]*") do
     local is_upper = char:match("%u")
-    local is_lower = char:match("%l")
-    local is_digit = char:match("%d")
-    -- Bytes from 128 up are parts of UTF-8 letters, which Go accepts in names.
-    local is_separator = char:match("[^%w\128-\255]")
+    local is_separator
+    if #char == 1 then
+      is_separator = not char:match("%w")
+    else
+      is_separator = not is_letter(char)
+    end
 
     if is_separator then
       if #current_word > 0 then

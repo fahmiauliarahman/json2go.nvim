@@ -308,5 +308,28 @@ describe("json2go.converter", function()
 
       assert.are.same({ "time", "uuid" }, imports)
     end)
+
+    it("uses a map for keys that a json tag cannot hold", function()
+      for _, key in ipairs({ "a,b", "a\\b", "a'b", 'a"b', "a`b", "a\nb", "-", "" }) do
+        local json = vim.json.encode({ [key] = 1 })
+        assert.are.equal("type Root map[string]int64", output(json), json)
+      end
+    end)
+
+    it("uses a map for a nested object or array item with such a key", function()
+      local result = output('{"m": {"a,b": 1, "c": "x"}, "n": {"-": {"id": 1}}}')
+
+      assert.is_not_nil(result:find('M +map%[string%]any +`json:"m"`'))
+      assert.is_not_nil(result:find('N +map%[string%]N +`json:"n"`'))
+      assert.is_not_nil(result:find("type N struct", 1, true))
+      assert.are.equal("type Root []map[string]int64", output('[{"a,b": 1}]'))
+    end)
+
+    it("removes symbols and emoji from field names", function()
+      local result = output('{"\240\159\152\128 mood": 1, "caf\195\169\226\128\148x": 2}')
+
+      assert.is_not_nil(result:find("\tMood ", 1, true))
+      assert.is_not_nil(result:find("\tCaf\195\169X ", 1, true))
+    end)
   end)
 end)

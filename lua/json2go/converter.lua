@@ -80,6 +80,29 @@ local function sorted_keys(tbl)
   return keys
 end
 
+-- Go rejects these characters in a json tag name, and reads an empty name or "-" differently.
+local function fits_in_tag(key)
+  return key ~= "" and key ~= "-" and not key:find("[,\\'\"`%c]")
+end
+
+-- An object with a key that no tag can hold becomes a map, which keeps every key.
+local function is_map(shape)
+  for key in pairs(shape.fields) do
+    if not fits_in_tag(key) then
+      return true
+    end
+  end
+  return false
+end
+
+local function map_value_shape(shape)
+  local value
+  for _, key in ipairs(sorted_keys(shape.fields)) do
+    value = merge(value, shape.fields[key].shape)
+  end
+  return value
+end
+
 -- Two objects can share one Go type only if their signatures are equal.
 local function signature(shape)
   if not shape or shape.kind == "null" or shape.kind == "any" then
@@ -87,6 +110,9 @@ local function signature(shape)
   end
   if shape.kind == "array" then
     return "[]" .. signature(shape.elem)
+  end
+  if shape.kind == "object" and is_map(shape) then
+    return "map[" .. signature(map_value_shape(shape)) .. "]"
   end
 
   local result = shape.nullable and "*" or ""
@@ -149,6 +175,11 @@ function render(shape, name, parent, out)
     return "[]" .. render(shape.elem, name, parent, out)
   end
 
+  if shape.kind == "object" and is_map(shape) then
+    -- A nil map already holds null, so no pointer is necessary.
+    return "map[string]" .. render(map_value_shape(shape), name, parent, out)
+  end
+
   local go_type = shape.kind
   if go_type == "object" then
     go_type = declare_struct(shape, name, parent, out)
@@ -161,13 +192,14 @@ function render(shape, name, parent, out)
   return (shape.nullable and "*" or "") .. go_type
 end
 
+-- gofmt aligns by characters, not by bytes.
 local function calculate_max_widths(fields)
   local max_name = 0
   local max_type = 0
 
   for _, field in ipairs(fields) do
-    max_name = math.max(max_name, #field.name)
-    max_type = math.max(max_type, #field.type)
+    max_name = math.max(max_name, vim.fn.strchars(field.name))
+    max_type = math.max(max_type, vim.fn.strchars(field.type))
   end
 
   return max_name, max_type
@@ -181,8 +213,8 @@ local function generate_struct_string(struct_def)
     local max_name, max_type = calculate_max_widths(struct_def.fields)
 
     for _, field in ipairs(struct_def.fields) do
-      local padded_name = field.name .. string.rep(" ", max_name - #field.name)
-      local padded_type = field.type .. string.rep(" ", max_type - #field.type)
+      local padded_name = field.name .. string.rep(" ", max_name - vim.fn.strchars(field.name))
+      local padded_type = field.type .. string.rep(" ", max_type - vim.fn.strchars(field.type))
       table.insert(lines, string.format("\t%s %s %s", padded_name, padded_type, field.json_tag))
     end
   end
@@ -229,15 +261,15 @@ function M.convert(json_string, top_level_name)
   local out = { structs = {}, signatures = {}, packages = {} }
   local parts = {}
 
-  if shape.kind == "array" and shape.elem and shape.elem.kind == "object" then
+  if shape.kind == "array" and shape.elem and shape.elem.kind == "object" and not is_map(shape.elem) then
     shape = shape.elem
   end
 
-  if shape.kind == "object" then
+  if shape.kind == "object" and not is_map(shape) then
     declare_struct(shape, top_level_name, "", out)
   else
     out.signatures[top_level_name] = "top level"
-    table.insert(parts, "type " .. top_level_name .. " " .. render(shape, top_level_name, top_level_name, out))
+    table.insert(parts, "type " .. top_level_name .. " " .. render(shape, top_level_name .. "Value", top_level_name, out))
   end
 
   for _, struct_def in ipairs(out.structs) do
