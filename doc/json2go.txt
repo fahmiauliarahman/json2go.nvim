@@ -8,6 +8,7 @@ CONTENTS                                                    *json2go-contents*
     3. Commands ................................ |json2go-commands|
     4. Configuration ........................... |json2go-configuration|
     5. API ..................................... |json2go-api|
+    6. Types and limits ........................ |json2go-types|
 
 ==============================================================================
 1. INTRODUCTION                                         *json2go-introduction*
@@ -19,10 +20,15 @@ formatted Go structs with json tags.
 Features:
 - Read JSON from clipboard
 - Read JSON from visual selection
-- Auto-paste generated struct at cursor position
+- Auto-paste generated struct below the cursor line
+- Requires Neovim 0.10 or later
 - Prompt for top-level struct name
 - Nested struct generation from JSON keys (PascalCase)
 - Common acronyms handling (ID, URL, API, etc.)
+- Merge of all objects in an array, with omitzero for missing keys
+- A map for an object with a key that a json tag cannot hold
+- time and uuid imports added to a Go file
+- Code for the Go version in go.mod
 
 ==============================================================================
 2. INSTALLATION                                         *json2go-installation*
@@ -37,7 +43,7 @@ Using lazy.nvim:
       end,
       keys = {
         { "<leader>jg", "<cmd>Json2Go<cr>", desc = "JSON to Go struct (clipboard)" },
-        { "<leader>js", "<cmd>Json2GoSelection<cr>", mode = "v", desc = "JSON to Go struct (selection)" },
+        { "<leader>js", ":Json2GoSelection<cr>", mode = "v", desc = "JSON to Go struct (selection)" },
       },
     }
 <
@@ -67,15 +73,18 @@ Using packer.nvim:
     If struct_name is provided, uses it as the top-level struct name.
     Otherwise, prompts for input.
 
+                                                               *:Json2GoPaste*
+:Json2GoPaste
+    Insert the content of the system clipboard (+ register) below the cursor
+    line. Use it after a conversion with auto_paste = false.
+
 ==============================================================================
 4. CONFIGURATION                                       *json2go-configuration*
 
 Call the setup function with your options:
 >lua
     require("json2go").setup({
-      default_struct_name = "Response",  -- Default struct name for prompt
-      use_clipboard = true,              -- Read from clipboard by default
-      auto_format = true,                -- Auto-format generated code
+      default_struct_name = "T",         -- Default struct name for prompt
       notify_on_success = true,          -- Show notification on success
       auto_paste = true,                 -- Auto paste at cursor position
       show_preview = false,              -- Show preview (only if auto_paste=false)
@@ -97,6 +106,33 @@ json2go.convert_from_selection({struct_name})            *json2go.convert_from_s
 
 json2go.get_clipboard()                                  *json2go.get_clipboard()*
     Get content from system clipboard.
+
+==============================================================================
+6. TYPES AND LIMITS                                            *json2go-types*
+
+The plugin reads the go line in the nearest go.mod, in the directory of the
+current file or above it:
+>
+    go line          UUID string   optional field   null or unknown value
+    1.27 or later    uuid.UUID     omitzero         any
+    1.24 - 1.26      string        omitzero         any
+    1.18 - 1.23      string        omitempty        any
+    before 1.18      string        omitempty        interface{}
+<
+With no go.mod, the plugin uses the latest form. A go.mod with no go line
+counts as Go 1.16. omitempty does not omit an empty nested struct or a zero
+time.Time when you encode.
+
+An object becomes a named struct. Go does not accept these keys in a json tag:
+an empty key, a key that is only "-", and a key with a comma, a quote, a
+backslash, a backtick or a control character such as a newline. An object with
+such a key becomes map[string]T, where T fits all values of the object.
+
+Field names keep ASCII letters and digits, letters that have upper and lower
+case, and kana, CJK and Hangul characters. Other characters are not in the
+name. The json tag keeps the full key.
+
+Types come from the sample only. Check the output before you use it.
 
 ==============================================================================
 vim:tw=78:ts=8:ft=help:norl:

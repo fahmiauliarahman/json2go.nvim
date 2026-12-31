@@ -15,16 +15,34 @@ for _, acr in ipairs(acronyms) do
   acronym_set[acr:lower()] = acr:upper()
 end
 
+-- Go accepts only letters and digits in names. Lua has no Unicode classes, so this takes
+-- characters that have a letter case, and the kana, CJK and Hangul ranges.
+local function is_letter(char)
+  if vim.fn.toupper(char) ~= vim.fn.tolower(char) then
+    return true
+  end
+  local code = vim.fn.char2nr(char)
+  return (code >= 0x3041 and code <= 0x3096)
+    or (code >= 0x30a1 and code <= 0x30fa)
+    or (code >= 0x30fc and code <= 0x30ff)
+    or (code >= 0x3400 and code <= 0x4dbf)
+    or (code >= 0x4e00 and code <= 0x9fff)
+    or (code >= 0xac00 and code <= 0xd7a3)
+end
+
 function M.split_words(str)
   local words = {}
   local current_word = ""
 
-  for i = 1, #str do
-    local char = str:sub(i, i)
+  -- Each match is one UTF-8 character.
+  for char in str:gmatch("[%z\1-\127\194-\244][\128-\191]*") do
     local is_upper = char:match("%u")
-    local is_lower = char:match("%l")
-    local is_digit = char:match("%d")
-    local is_separator = char:match("[%s%-%_%.]")
+    local is_separator
+    if #char == 1 then
+      is_separator = not char:match("%w")
+    else
+      is_separator = not is_letter(char)
+    end
 
     if is_separator then
       if #current_word > 0 then
@@ -73,31 +91,34 @@ function M.to_pascal_case(str)
   return table.concat(result, "")
 end
 
-function M.is_valid_go_identifier(str)
-  if not str or str == "" then
-    return false
+-- encoding/json ignores unexported fields, so a name must start with an uppercase letter.
+function M.to_exported_name(str)
+  local name = M.to_pascal_case(str)
+  if not name:match("^%u") then
+    name = "Field" .. name
   end
-  return str:match("^[%a_][%w_]*$") ~= nil
+  return name
 end
 
-function M.sanitize_identifier(str)
-  if not str or str == "" then
-    return "Field"
+local function is_rfc3339(str)
+  local rest = str:match("^%d%d%d%d%-%d%d%-%d%dT%d%d:%d%d:%d%d(.*)$")
+  if not rest then
+    return false
   end
+  rest = rest:gsub("^%.%d+", "")
+  return rest == "Z" or rest:match("^[+-]%d%d:%d%d$") ~= nil
+end
 
-  local sanitized = str:gsub("[^%w_]", "_")
-  if sanitized:match("^%d") then
-    sanitized = "_" .. sanitized
-  end
-
-  return sanitized
+local function is_uuid(str)
+  local pattern = "^" .. table.concat({ ("%x"):rep(8), ("%x"):rep(4), ("%x"):rep(4), ("%x"):rep(4), ("%x"):rep(12) }, "%-") .. "$"
+  return str:match(pattern) ~= nil
 end
 
 function M.infer_go_type(value)
   local vtype = type(value)
 
   if vtype == "nil" then
-    return "interface{}"
+    return "any"
   elseif vtype == "boolean" then
     return "bool"
   elseif vtype == "number" then
@@ -107,8 +128,11 @@ function M.infer_go_type(value)
       return "float64"
     end
   elseif vtype == "string" then
-    if value:match("^%d%d%d%d%-%d%d%-%d%dT%d%d:%d%d:%d%d") then
+    if is_rfc3339(value) then
       return "time.Time"
+    end
+    if is_uuid(value) then
+      return "uuid.UUID"
     end
     return "string"
   elseif vtype == "table" then
@@ -119,17 +143,7 @@ function M.infer_go_type(value)
     end
   end
 
-  return "interface{}"
-end
-
-function M.trim(str)
-  return str:match("^%s*(.-)%s*$")
-end
-
-function M.indent(str, level, indent_str)
-  indent_str = indent_str or "\t"
-  local prefix = string.rep(indent_str, level)
-  return prefix .. str
+  return "any"
 end
 
 return M

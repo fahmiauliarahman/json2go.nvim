@@ -73,7 +73,7 @@ describe("json2go.converter", function()
 
       assert.is_nil(err)
       assert.is_not_nil(result)
-      assert.is_true(result:find("%[%]interface{}") ~= nil)
+      assert.is_true(result:find("%[%]any") ~= nil)
     end)
 
     it("preserves json tags", function()
@@ -120,7 +120,7 @@ describe("json2go.converter", function()
 
       assert.is_nil(err)
       assert.is_not_nil(result)
-      assert.is_true(result:find("interface{}") ~= nil)
+      assert.is_true(result:find("Value any") ~= nil)
     end)
 
     it("returns error for invalid JSON", function()
@@ -228,6 +228,147 @@ describe("json2go.converter", function()
       assert.is_nil(err)
       assert.is_not_nil(result)
       assert.is_true(result:find("type Numbers %[%]int64") ~= nil)
+    end)
+
+    local function output(json, name)
+      local result, err = converter.convert(json, name or "Root")
+      assert.is_nil(err)
+      return result
+    end
+
+    it("merges the fields of all objects in an array", function()
+      local result = output('{"items": [{"id": 1, "note": null, "price": 2}, {"id": 2, "note": "x", "price": 2.5, "tag": "a"}]}')
+
+      assert.are.equal(table.concat({
+        "type Root struct {",
+        '\tItems []Items `json:"items"`',
+        "}",
+        "",
+        "type Items struct {",
+        '\tID    int64   `json:"id"`',
+        '\tNote  *string `json:"note"`',
+        '\tPrice float64 `json:"price"`',
+        '\tTag   string  `json:"tag,omitzero"`',
+        "}",
+      }, "\n"), result)
+    end)
+
+    it("uses any for values with conflicting types", function()
+      assert.are.equal("type Root []any", output('[1, "a"]'))
+      assert.are.equal("type Root []*int64", output('[1, null]'))
+    end)
+
+    it("gives different types to different objects with the same key", function()
+      local result = output('{"a": {"meta": {"x": 1}}, "b": {"meta": {"y": "s"}}}')
+
+      assert.is_not_nil(result:find("Meta Meta `json", 1, true))
+      assert.is_not_nil(result:find("Meta BMeta `json", 1, true))
+      assert.is_not_nil(result:find("type BMeta struct", 1, true))
+    end)
+
+    it("shares one type between identical objects", function()
+      local result = output('{"a": {"meta": {"x": 1}}, "b": {"meta": {"x": 2}}}')
+      local _, count = result:gsub("type Meta struct", "")
+
+      assert.are.equal(1, count)
+      assert.is_nil(result:find("BMeta", 1, true))
+    end)
+
+    it("does not create a recursive type for data.data", function()
+      local result = output('{"data": {"data": {"id": 1}}}')
+
+      assert.is_not_nil(result:find("Data DataData `json", 1, true))
+      assert.is_not_nil(result:find("type DataData struct", 1, true))
+    end)
+
+    it("creates valid exported field names", function()
+      local result = output('{"2fa": true, "@type": "x", "$": 1, "userId": 1, "user_id": 2}')
+
+      assert.is_not_nil(result:find('Field2fa +bool +`json:"2fa"`'))
+      assert.is_not_nil(result:find('Type +string +`json:"@type"`'))
+      assert.is_not_nil(result:find('Field +int64 +`json:"$"`'))
+      assert.is_not_nil(result:find('UserID +int64 +`json:"userId"`'))
+      assert.is_not_nil(result:find('UserID2 +int64 +`json:"user_id"`'))
+    end)
+
+    it("keeps float64 for numbers written with a decimal point or exponent", function()
+      local result = output('{"a": 10.0, "b": 1e3, "c": 10, "d": "10.0 \\" 1.5"}')
+
+      assert.is_not_nil(result:find('A +float64'))
+      assert.is_not_nil(result:find('B +float64'))
+      assert.is_not_nil(result:find('C +int64'))
+      assert.is_not_nil(result:find('D +string'))
+    end)
+
+    it("returns the packages that the types need", function()
+      local _, _, imports = converter.convert(
+        '{"at": "2024-01-15T10:30:00Z", "id": "f81d4fae-7dec-11d0-a765-00a0c91e6bf6"}',
+        "Root"
+      )
+
+      assert.are.same({ "time", "uuid" }, imports)
+    end)
+
+    it("uses a map for keys that a json tag cannot hold", function()
+      for _, key in ipairs({ "a,b", "a\\b", "a'b", 'a"b', "a`b", "a\nb", "-", "" }) do
+        local json = vim.json.encode({ [key] = 1 })
+        assert.are.equal("type Root map[string]int64", output(json), json)
+      end
+    end)
+
+    it("uses a map for a nested object or array item with such a key", function()
+      local result = output('{"m": {"a,b": 1, "c": "x"}, "n": {"-": {"id": 1}}}')
+
+      assert.is_not_nil(result:find('M +map%[string%]any +`json:"m"`'))
+      assert.is_not_nil(result:find('N +map%[string%]N +`json:"n"`'))
+      assert.is_not_nil(result:find("type N struct", 1, true))
+      assert.are.equal("type Root []map[string]int64", output('[{"a,b": 1}]'))
+    end)
+
+    it("removes symbols and emoji from field names", function()
+      local result = output('{"\240\159\152\128 mood": 1, "caf\195\169\226\128\148x": 2}')
+
+      assert.is_not_nil(result:find("\tMood ", 1, true))
+      assert.is_not_nil(result:find("\tCaf\195\169X ", 1, true))
+    end)
+  end)
+
+  describe("go version", function()
+    local json = '{"u": [{"id": "f81d4fae-7dec-11d0-a765-00a0c91e6bf6", "n": null}, {}]}'
+
+    local function types(version)
+      local result, err, packages = converter.convert(json, "Root", version)
+      assert.is_nil(err)
+      return result, packages
+    end
+
+    local function has_field(result, name, go_type, tag)
+      local pattern = "\t" .. name .. " +" .. vim.pesc(go_type) .. ' +`json:"' .. tag .. '"`'
+      assert.is_not_nil(result:find(pattern), result)
+    end
+
+    it("uses the latest features when the version is not known or is new", function()
+      for _, version in ipairs({ false, "1.27", "1.27.5", "1.30" }) do
+        local result, packages = types(version or nil)
+        has_field(result, "ID", "uuid.UUID", "id,omitzero")
+        has_field(result, "N", "any", "n,omitzero")
+        assert.are.same({ "uuid" }, packages)
+      end
+    end)
+
+    it("uses string for a UUID before 1.27", function()
+      local result, packages = types("1.24")
+      has_field(result, "ID", "string", "id,omitzero")
+      assert.are.same({}, packages)
+    end)
+
+    it("uses omitempty before 1.24", function()
+      has_field(types("1.23"), "ID", "string", "id,omitempty")
+    end)
+
+    it("uses interface{} before 1.18", function()
+      has_field(types("1.17"), "N", "interface{}", "n,omitempty")
+      assert.are.equal("type Root []interface{}", converter.convert("[]", "Root", "1.17"))
     end)
   end)
 end)

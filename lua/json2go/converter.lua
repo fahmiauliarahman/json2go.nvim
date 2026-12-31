@@ -2,82 +2,214 @@ local utils = require("json2go.utils")
 
 local M = {}
 
-local collected_structs = {}
+local string_types = { ["string"] = true, ["time.Time"] = true, ["uuid.UUID"] = true }
+local number_types = { int64 = true, float64 = true }
 
-local function get_struct_name(key)
-  return utils.to_pascal_case(key)
+local merge
+
+-- A missing version, or one that is not 1.x, means the latest Go.
+local function go_minor(version)
+  local major, minor = (version or ""):match("^(%d+)%.(%d+)")
+  return major == "1" and tonumber(minor) or math.huge
 end
 
-local function get_field_name(key)
-  return utils.to_pascal_case(key)
-end
-
-local function infer_array_type(arr, field_key)
-  if #arr == 0 then
-    return "[]interface{}"
-  end
-
-  local first = arr[1]
-  local first_type = utils.infer_go_type(first)
-
-  if first_type == "object" then
-    local struct_name = get_struct_name(field_key)
-    M.process_object(first, struct_name)
-    return "[]" .. struct_name
-  elseif first_type == "array" then
-    return "[]" .. infer_array_type(first, field_key)
-  else
-    return "[]" .. first_type
-  end
-end
-
-function M.process_object(obj, struct_name)
-  if not obj or type(obj) ~= "table" or vim.islist(obj) then
-    return
-  end
-
+local function merge_fields(a, b)
   local fields = {}
-
-  local keys = {}
-  for k, _ in pairs(obj) do
-    table.insert(keys, k)
+  for key, field in pairs(a) do
+    local other = b[key]
+    fields[key] = {
+      shape = other and merge(field.shape, other.shape) or field.shape,
+      optional = field.optional or not other or other.optional,
+    }
   end
-  table.sort(keys)
-
-  for _, key in ipairs(keys) do
-    local value = obj[key]
-    local field_name = get_field_name(key)
-    local go_type = utils.infer_go_type(value)
-    local json_tag = string.format('`json:"%s"`', key)
-
-    if go_type == "object" then
-      local nested_struct_name = get_struct_name(key)
-      M.process_object(value, nested_struct_name)
-      go_type = nested_struct_name
-    elseif go_type == "array" then
-      go_type = infer_array_type(value, key)
+  for key, field in pairs(b) do
+    if not a[key] then
+      fields[key] = { shape = field.shape, optional = true }
     end
+  end
+  return fields
+end
 
-    table.insert(fields, {
+-- Combines two shapes into one type that can hold the values of both.
+function merge(a, b)
+  if not a then
+    return b
+  end
+  if not b then
+    return a
+  end
+  if a.kind == "null" or b.kind == "null" then
+    local other = a.kind == "null" and b or a
+    return vim.tbl_extend("force", other, { nullable = true })
+  end
+
+  local merged = { kind = a.kind, nullable = a.nullable or b.nullable }
+  if a.kind == b.kind then
+    if a.kind == "array" then
+      merged.elem = merge(a.elem, b.elem)
+    elseif a.kind == "object" then
+      merged.fields = merge_fields(a.fields, b.fields)
+    end
+  elseif string_types[a.kind] and string_types[b.kind] then
+    merged.kind = "string"
+  elseif number_types[a.kind] and number_types[b.kind] then
+    merged.kind = "float64"
+  else
+    merged.kind = "any"
+  end
+  return merged
+end
+
+local function shape_of(value, has_uuid)
+  if value == vim.NIL then
+    return { kind = "null" }
+  end
+
+  local kind = utils.infer_go_type(value)
+  if kind == "uuid.UUID" and not has_uuid then
+    kind = "string"
+  end
+
+  local shape = { kind = kind }
+  if kind == "object" then
+    shape.fields = {}
+    for key, field_value in pairs(value) do
+      shape.fields[key] = { shape = shape_of(field_value, has_uuid) }
+    end
+  elseif kind == "array" then
+    for _, item in ipairs(value) do
+      shape.elem = merge(shape.elem, shape_of(item, has_uuid))
+    end
+  end
+  return shape
+end
+
+local function sorted_keys(tbl)
+  local keys = vim.tbl_keys(tbl)
+  table.sort(keys)
+  return keys
+end
+
+-- Go rejects these characters in a json tag name, and reads an empty name or "-" differently.
+local function fits_in_tag(key)
+  return key ~= "" and key ~= "-" and not key:find("[,\\'\"`%c]")
+end
+
+-- An object with a key that no tag can hold becomes a map, which keeps every key.
+local function is_map(shape)
+  for key in pairs(shape.fields) do
+    if not fits_in_tag(key) then
+      return true
+    end
+  end
+  return false
+end
+
+local function map_value_shape(shape)
+  local value
+  for _, key in ipairs(sorted_keys(shape.fields)) do
+    value = merge(value, shape.fields[key].shape)
+  end
+  return value
+end
+
+-- Two objects can share one Go type only if their signatures are equal.
+local function signature(shape)
+  if not shape or shape.kind == "null" or shape.kind == "any" then
+    return "any"
+  end
+  if shape.kind == "array" then
+    return "[]" .. signature(shape.elem)
+  end
+  if shape.kind == "object" and is_map(shape) then
+    return "map[" .. signature(map_value_shape(shape)) .. "]"
+  end
+
+  local result = shape.nullable and "*" or ""
+  if shape.kind ~= "object" then
+    return result .. shape.kind
+  end
+
+  local parts = {}
+  for _, key in ipairs(sorted_keys(shape.fields)) do
+    local field = shape.fields[key]
+    table.insert(parts, string.format("%q%s:%s", key, field.optional and "?" or "", signature(field.shape)))
+  end
+  return result .. "{" .. table.concat(parts, ";") .. "}"
+end
+
+local render
+
+local function declare_struct(shape, name, parent, out)
+  local sig = signature({ kind = "object", fields = shape.fields })
+  local candidate, n = name, 1
+  while out.signatures[candidate] and out.signatures[candidate] ~= sig do
+    n = n + 1
+    candidate = parent .. name .. (n > 2 and n - 1 or "")
+  end
+  if out.signatures[candidate] then
+    return candidate
+  end
+  out.signatures[candidate] = sig
+
+  -- Inserted before the fields are rendered, so that a parent comes before its children.
+  local struct_def = { name = candidate, fields = {} }
+  table.insert(out.structs, struct_def)
+
+  local used_names = {}
+  for _, key in ipairs(sorted_keys(shape.fields)) do
+    local field = shape.fields[key]
+    local base_name = utils.to_exported_name(key)
+    local field_name, i = base_name, 1
+    while used_names[field_name] do
+      i = i + 1
+      field_name = base_name .. i
+    end
+    used_names[field_name] = true
+
+    table.insert(struct_def.fields, {
       name = field_name,
-      type = go_type,
-      json_tag = json_tag,
+      type = render(field.shape, base_name, candidate, out),
+      json_tag = string.format('`json:"%s%s"`', key, field.optional and out.omit_option or ""),
     })
   end
 
-  table.insert(collected_structs, {
-    name = struct_name,
-    fields = fields,
-  })
+  return candidate
 end
 
+function render(shape, name, parent, out)
+  if not shape or shape.kind == "null" or shape.kind == "any" then
+    return out.any_type
+  end
+  if shape.kind == "array" then
+    return "[]" .. render(shape.elem, name, parent, out)
+  end
+
+  if shape.kind == "object" and is_map(shape) then
+    -- A nil map already holds null, so no pointer is necessary.
+    return "map[string]" .. render(map_value_shape(shape), name, parent, out)
+  end
+
+  local go_type = shape.kind
+  if go_type == "object" then
+    go_type = declare_struct(shape, name, parent, out)
+  else
+    local package_name = go_type:match("^(%a+)%.")
+    if package_name then
+      out.packages[package_name] = true
+    end
+  end
+  return (shape.nullable and "*" or "") .. go_type
+end
+
+-- gofmt aligns by characters, not by bytes.
 local function calculate_max_widths(fields)
   local max_name = 0
   local max_type = 0
 
   for _, field in ipairs(fields) do
-    max_name = math.max(max_name, #field.name)
-    max_type = math.max(max_type, #field.type)
+    max_name = math.max(max_name, vim.fn.strchars(field.name))
+    max_type = math.max(max_type, vim.fn.strchars(field.type))
   end
 
   return max_name, max_type
@@ -91,8 +223,8 @@ local function generate_struct_string(struct_def)
     local max_name, max_type = calculate_max_widths(struct_def.fields)
 
     for _, field in ipairs(struct_def.fields) do
-      local padded_name = field.name .. string.rep(" ", max_name - #field.name)
-      local padded_type = field.type .. string.rep(" ", max_type - #field.type)
+      local padded_name = field.name .. string.rep(" ", max_name - vim.fn.strchars(field.name))
+      local padded_type = field.type .. string.rep(" ", max_type - vim.fn.strchars(field.type))
       table.insert(lines, string.format("\t%s %s %s", padded_name, padded_type, field.json_tag))
     end
   end
@@ -101,9 +233,30 @@ local function generate_struct_string(struct_def)
   return table.concat(lines, "\n")
 end
 
-function M.convert(json_string, top_level_name)
-  collected_structs = {}
+-- vim.fn.json_decode gives the same Lua number for 10 and 10.0, so mark floats before decoding.
+local function mark_floats(json)
+  local parts = {}
+  local i = 1
 
+  while i <= #json do
+    local quote = json:find('"', i, true) or #json + 1
+    local outside = json:sub(i, quote - 1):gsub("%-?%d+[%.eE][%d%.eE+-]*", "0.5")
+    table.insert(parts, outside)
+
+    local j = quote + 1
+    while j <= #json and json:sub(j, j) ~= '"' do
+      j = j + (json:sub(j, j) == "\\" and 2 or 1)
+    end
+    table.insert(parts, json:sub(quote, j))
+    i = j + 1
+  end
+
+  return table.concat(parts)
+end
+
+-- Returns the Go source, an error message, and the packages that the source must import.
+-- go_version is a string such as "1.22". It defaults to the latest Go.
+function M.convert(json_string, top_level_name, go_version)
   local ok, decoded = pcall(vim.fn.json_decode, json_string)
   if not ok then
     return nil, "Invalid JSON: " .. tostring(decoded)
@@ -113,35 +266,35 @@ function M.convert(json_string, top_level_name)
     return nil, "JSON must be an object or array"
   end
 
-  top_level_name = top_level_name or "Response"
-  if not utils.is_valid_go_identifier(top_level_name) then
-    top_level_name = utils.sanitize_identifier(top_level_name)
-  end
-  top_level_name = utils.to_pascal_case(top_level_name)
+  top_level_name = utils.to_exported_name(top_level_name or "Response")
 
-  if vim.islist(decoded) then
-    if #decoded > 0 and type(decoded[1]) == "table" and not vim.islist(decoded[1]) then
-      M.process_object(decoded[1], top_level_name)
-    else
-      return "type " .. top_level_name .. " " .. infer_array_type(decoded, top_level_name), nil
-    end
+  local minor = go_minor(go_version)
+  local shape = shape_of(vim.fn.json_decode(mark_floats(json_string)), minor >= 27)
+  local out = {
+    structs = {},
+    signatures = {},
+    packages = {},
+    any_type = minor >= 18 and "any" or "interface{}",
+    omit_option = minor >= 24 and ",omitzero" or ",omitempty",
+  }
+  local parts = {}
+
+  if shape.kind == "array" and shape.elem and shape.elem.kind == "object" and not is_map(shape.elem) then
+    shape = shape.elem
+  end
+
+  if shape.kind == "object" and not is_map(shape) then
+    declare_struct(shape, top_level_name, "", out)
   else
-    M.process_object(decoded, top_level_name)
+    out.signatures[top_level_name] = "top level"
+    table.insert(parts, "type " .. top_level_name .. " " .. render(shape, top_level_name .. "Value", top_level_name, out))
   end
 
-  local result_parts = {}
-  local seen = {}
-
-  -- Iterate in reverse to get main struct first, then nested structs
-  for i = #collected_structs, 1, -1 do
-    local struct_def = collected_structs[i]
-    if not seen[struct_def.name] then
-      seen[struct_def.name] = true
-      table.insert(result_parts, generate_struct_string(struct_def))
-    end
+  for _, struct_def in ipairs(out.structs) do
+    table.insert(parts, generate_struct_string(struct_def))
   end
 
-  return table.concat(result_parts, "\n\n"), nil
+  return table.concat(parts, "\n\n"), nil, sorted_keys(out.packages)
 end
 
 return M
