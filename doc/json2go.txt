@@ -28,7 +28,7 @@ Features:
 - Merge of all objects in an array, with omitzero for missing keys
 - A map for an object with a key that a json tag cannot hold
 - time and uuid imports added to a Go file
-- Types for Go 1.27 (any, omitzero, uuid.UUID)
+- Code for the Go version in go.mod
 
 ==============================================================================
 2. INSTALLATION                                         *json2go-installation*
@@ -110,8 +110,18 @@ json2go.get_clipboard()                                  *json2go.get_clipboard(
 ==============================================================================
 6. TYPES AND LIMITS                                            *json2go-types*
 
-The generated code targets Go 1.27. uuid.UUID needs Go 1.27, and omitzero
-needs Go 1.24.
+The plugin reads the go line in the nearest go.mod, in the directory of the
+current file or above it:
+>
+    go line          UUID string   optional field   null or unknown value
+    1.27 or later    uuid.UUID     omitzero         any
+    1.24 - 1.26      string        omitzero         any
+    1.18 - 1.23      string        omitempty        any
+    before 1.18      string        omitempty        interface{}
+<
+With no go.mod, the plugin uses the latest form. A go.mod with no go line
+counts as Go 1.16. omitempty does not omit an empty nested struct or a zero
+time.Time when you encode.
 
 An object becomes a named struct. Go does not accept these keys in a json tag:
 an empty key, a key that is only "-", and a key with a comma, a quote, a

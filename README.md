@@ -10,6 +10,7 @@ A Neovim plugin for Go developers to convert JSON to Go struct definitions. Read
 - **Smart Naming**: Automatically converts JSON keys to PascalCase Go field names
 - **Nested Structs**: Generates separate struct definitions for nested objects
 - **Array Merging**: Uses all objects in an array, and marks missing keys with `omitzero`
+- **Your Go Version**: Reads the `go` line in your `go.mod`, and writes code that this version compiles
 - **Difficult Keys**: Uses a map for an object with a key that a `json` tag cannot hold
 - **Imports**: Adds missing `time` and `uuid` imports when it inserts a struct into a file with a `package` line
 - **Acronym Handling**: Properly handles common acronyms (ID, URL, API, HTTP, JSON, etc.)
@@ -17,7 +18,7 @@ A Neovim plugin for Go developers to convert JSON to Go struct definitions. Read
 ## Requirements
 
 - Neovim 0.10 or later
-- Generated types target Go 1.27. `uuid.UUID` is in the standard library from Go 1.27, and `omitzero` works from Go 1.24
+- Any Go version for the generated types. See [Go versions](#go-versions)
 
 ## Installation
 
@@ -156,6 +157,23 @@ type Response struct {
 }
 ```
 
+## Go versions
+
+The plugin looks for a `go.mod` in the directory of the current file, then in the directories above it, and reads its `go` line. You do not set anything.
+
+| `go` line | UUID string | Optional field | `null` or unknown value |
+|-----------|-------------|----------------|-------------------------|
+| 1.27 or later | `uuid.UUID` | `omitzero` | `any` |
+| 1.24 - 1.26 | `string` | `omitzero` | `any` |
+| 1.18 - 1.23 | `string` | `omitempty` | `any` |
+| before 1.18 | `string` | `omitempty` | `interface{}` |
+
+- With no `go.mod`, the plugin uses the latest form.
+- A `go.mod` with no `go` line counts as Go 1.16.
+- `omitempty` does not omit an empty nested struct or a zero `time.Time` when you encode.
+
+The examples in this file show the output for Go 1.27.
+
 ## Configuration
 
 ```lua
@@ -196,6 +214,8 @@ Use `:` and not `<cmd>` for the selection mapping. With `<cmd>`, Neovim has not 
 6. **Type Names**: Objects with the same key and the same fields share one type. If the fields differ, the parent name is added (`BMeta`)
 
 ## Supported Types
+
+The table shows Go 1.27. See [Go versions](#go-versions) for older Go.
 
 | JSON Type | Go Type |
 |-----------|---------|
