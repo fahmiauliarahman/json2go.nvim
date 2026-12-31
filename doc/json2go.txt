@@ -23,6 +23,9 @@ Features:
 - Prompt for top-level struct name
 - Nested struct generation from JSON keys (PascalCase)
 - Common acronyms handling (ID, URL, API, etc.)
+- Merge of all objects in an array, with omitzero for missing keys
+- time and uuid imports added to a Go file
+- Types for Go 1.27 (any, omitzero, uuid.UUID)
 
 ==============================================================================
 2. INSTALLATION                                         *json2go-installation*
@@ -37,7 +40,7 @@ Using lazy.nvim:
       end,
       keys = {
         { "<leader>jg", "<cmd>Json2Go<cr>", desc = "JSON to Go struct (clipboard)" },
-        { "<leader>js", "<cmd>Json2GoSelection<cr>", mode = "v", desc = "JSON to Go struct (selection)" },
+        { "<leader>js", ":Json2GoSelection<cr>", mode = "v", desc = "JSON to Go struct (selection)" },
       },
     }
 <

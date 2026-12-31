@@ -94,8 +94,43 @@ function M.convert_from_selection(struct_name)
   end
 end
 
+-- Only a Go file with a package clause can take an import.
+local function add_imports(packages)
+  local package_row
+  local imported = {}
+  local in_block = false
+
+  for row, line in ipairs(vim.api.nvim_buf_get_lines(0, 0, -1, false)) do
+    if line:match("^package%s") then
+      package_row = row
+    elseif line:match("^import%s*%(") then
+      in_block = true
+    elseif in_block and line:match("^%s*%)") then
+      in_block = false
+    elseif in_block or line:match("^import%s") then
+      -- The last path element, so that github.com/google/uuid also counts as uuid.
+      local path = line:match('"([^"]+)"')
+      if path then
+        imported[path:match("[^/]+$")] = true
+      end
+    end
+  end
+
+  if not package_row then
+    return
+  end
+
+  local lines = {}
+  for _, package_name in ipairs(packages) do
+    if not imported[package_name] then
+      vim.list_extend(lines, { "", string.format('import "%s"', package_name) })
+    end
+  end
+  vim.api.nvim_buf_set_lines(0, package_row, package_row, false, lines)
+end
+
 function M._do_convert(json_string, struct_name)
-  local result, err = converter.convert(json_string, struct_name)
+  local result, err, packages = converter.convert(json_string, struct_name)
 
   if err then
     vim.notify("Error: " .. err, vim.log.levels.ERROR)
@@ -112,6 +147,7 @@ function M._do_convert(json_string, struct_name)
     local lines = vim.split(result, "\n")
     local row = vim.api.nvim_win_get_cursor(0)[1]
     vim.api.nvim_buf_set_lines(0, row, row, false, lines)
+    add_imports(packages)
 
     if M.config.notify_on_success then
       vim.notify("Go struct inserted!", vim.log.levels.INFO)

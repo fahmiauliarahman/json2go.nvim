@@ -9,7 +9,13 @@ A Neovim plugin for Go developers to convert JSON to Go struct definitions. Read
 - **Auto Paste**: Automatically inserts generated struct at cursor position
 - **Smart Naming**: Automatically converts JSON keys to PascalCase Go field names
 - **Nested Structs**: Generates separate struct definitions for nested objects
+- **Array Merging**: Uses all objects in an array, and marks missing keys with `omitzero`
+- **Imports**: Adds `time` and `uuid` imports to a Go file when they are missing
 - **Acronym Handling**: Properly handles common acronyms (ID, URL, API, HTTP, JSON, etc.)
+
+## Requirements
+
+The generated types target Go 1.27 (`uuid.UUID` is in the standard library from 1.27, `omitzero` works from 1.24).
 
 ## Installation
 
@@ -24,7 +30,7 @@ A Neovim plugin for Go developers to convert JSON to Go struct definitions. Read
   end,
   keys = {
     { "<leader>jg", "<cmd>Json2Go<cr>", desc = "JSON to Go struct (clipboard)" },
-    { "<leader>js", "<cmd>Json2GoSelection<cr>", mode = "v", desc = "JSON to Go struct (selection)" },
+    { "<leader>js", ":Json2GoSelection<cr>", mode = "v", desc = "JSON to Go struct (selection)" },
   },
 }
 ```
@@ -133,8 +139,10 @@ The plugin doesn't set any keybindings by default. Recommended mappings:
 
 ```lua
 vim.keymap.set("n", "<leader>jg", "<cmd>Json2Go<cr>", { desc = "JSON to Go struct (clipboard)" })
-vim.keymap.set("v", "<leader>js", "<cmd>Json2GoSelection<cr>", { desc = "JSON to Go struct (selection)" })
+vim.keymap.set("v", "<leader>js", ":Json2GoSelection<cr>", { desc = "JSON to Go struct (selection)" })
 ```
+
+Use `:` and not `<cmd>` for the selection mapping. With `<cmd>`, Neovim has not saved the selection when the command runs.
 
 ## Commands
 
@@ -150,6 +158,7 @@ vim.keymap.set("v", "<leader>js", "<cmd>Json2GoSelection<cr>", { desc = "JSON to
 3. **Nested Processing**: Recursively processes nested objects into separate structs
 4. **Name Conversion**: Converts `camelCase` and `snake_case` to `PascalCase`
 5. **Acronym Handling**: Recognizes common acronyms (ID, URL, API, etc.) and capitalizes them
+6. **Type Names**: Objects with the same key and the same fields share one type. If the fields differ, the parent name is added (`BMeta`)
 
 ## Supported Types
 
@@ -159,10 +168,13 @@ vim.keymap.set("v", "<leader>js", "<cmd>Json2GoSelection<cr>", { desc = "JSON to
 | `number` (integer) | `int64` |
 | `number` (float) | `float64` |
 | `boolean` | `bool` |
-| `null` | `interface{}` |
+| `null` | `any` |
+| `null` mixed with a value in an array | pointer, for example `*string` |
+| mixed types in an array | `any` |
 | `object` | Named struct |
-| `array` | Slice of inferred type |
-| ISO 8601 date string | `time.Time` |
+| `array` | Slice of the type that fits all items |
+| RFC 3339 date-time string | `time.Time` |
+| UUID string | `uuid.UUID` |
 
 ## License
 

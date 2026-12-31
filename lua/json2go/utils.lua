@@ -24,7 +24,8 @@ function M.split_words(str)
     local is_upper = char:match("%u")
     local is_lower = char:match("%l")
     local is_digit = char:match("%d")
-    local is_separator = char:match("[%s%-%_%.]")
+    -- Bytes from 128 up are parts of UTF-8 letters, which Go accepts in names.
+    local is_separator = char:match("[^%w\128-\255]")
 
     if is_separator then
       if #current_word > 0 then
@@ -73,31 +74,34 @@ function M.to_pascal_case(str)
   return table.concat(result, "")
 end
 
-function M.is_valid_go_identifier(str)
-  if not str or str == "" then
-    return false
+-- encoding/json ignores unexported fields, so a name must start with an uppercase letter.
+function M.to_exported_name(str)
+  local name = M.to_pascal_case(str)
+  if not name:match("^%u") then
+    name = "Field" .. name
   end
-  return str:match("^[%a_][%w_]*$") ~= nil
+  return name
 end
 
-function M.sanitize_identifier(str)
-  if not str or str == "" then
-    return "Field"
+local function is_rfc3339(str)
+  local rest = str:match("^%d%d%d%d%-%d%d%-%d%dT%d%d:%d%d:%d%d(.*)$")
+  if not rest then
+    return false
   end
+  rest = rest:gsub("^%.%d+", "")
+  return rest == "Z" or rest:match("^[+-]%d%d:%d%d$") ~= nil
+end
 
-  local sanitized = str:gsub("[^%w_]", "_")
-  if sanitized:match("^%d") then
-    sanitized = "_" .. sanitized
-  end
-
-  return sanitized
+local function is_uuid(str)
+  local pattern = "^" .. table.concat({ ("%x"):rep(8), ("%x"):rep(4), ("%x"):rep(4), ("%x"):rep(4), ("%x"):rep(12) }, "%-") .. "$"
+  return str:match(pattern) ~= nil
 end
 
 function M.infer_go_type(value)
   local vtype = type(value)
 
   if vtype == "nil" then
-    return "interface{}"
+    return "any"
   elseif vtype == "boolean" then
     return "bool"
   elseif vtype == "number" then
@@ -107,8 +111,11 @@ function M.infer_go_type(value)
       return "float64"
     end
   elseif vtype == "string" then
-    if value:match("^%d%d%d%d%-%d%d%-%d%dT%d%d:%d%d:%d%d") then
+    if is_rfc3339(value) then
       return "time.Time"
+    end
+    if is_uuid(value) then
+      return "uuid.UUID"
     end
     return "string"
   elseif vtype == "table" then
@@ -119,7 +126,7 @@ function M.infer_go_type(value)
     end
   end
 
-  return "interface{}"
+  return "any"
 end
 
 function M.trim(str)
